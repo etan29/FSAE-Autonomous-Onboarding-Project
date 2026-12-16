@@ -18,6 +18,9 @@ iteration 3:
 <img width="1067" height="629" alt="image" src="https://github.com/user-attachments/assets/de38d850-b210-4b90-a2a4-81e11608353b" />
 <img width="1047" height="599" alt="image" src="https://github.com/user-attachments/assets/735f704b-bb2f-4801-af47-ec5cc7cd55fa" />
 
+video:
+https://github.com/user-attachments/assets/a570192e-2e23-4bf1-beb1-dfa8e868064b
+
 
 end goal: 
 
