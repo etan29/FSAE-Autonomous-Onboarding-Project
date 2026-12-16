@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/6669eee6-154e-4514-951a-d93ec87c7ae1
+
 # Autonomous Onboarding: Procedural Generation in Blender
 Task: Build an automated Blender-based race track generator that can create different FSAE autonomous racing environments using a random seed. Develop a procedural generation system that creates tracks and backgrounds like tents, trees, and people to allow for greater variation in conditions. Use AI assisted development to generate the project and consider spec driven development. Optional: consider rules and regulations such as cone color, track length, track width, etc. Estimated time: 1.5 hours.
 
@@ -19,7 +23,19 @@ iteration 3:
 <img width="1047" height="599" alt="image" src="https://github.com/user-attachments/assets/735f704b-bb2f-4801-af47-ec5cc7cd55fa" />
 
 video:
+
 https://github.com/user-attachments/assets/a570192e-2e23-4bf1-beb1-dfa8e868064b
+
+
+https://github.com/user-attachments/assets/c77e83f9-fa8c-4f8f-b846-87a38ae40650
+
+
+https://github.com/user-attachments/assets/2c948614-7d75-4373-b5a7-0b39cdb44be4
+
+
+
+https://github.com/user-attachments/assets/fc782d74-3f1c-455a-8dfa-fcc6c129d8a1
+
 
 
 end goal: 
