@@ -8,7 +8,7 @@ from __future__ import annotations
 bl_info = {
     "name": "FSAE Autonomous Environment Generator",
     "author": "FSAE Autonomous Onboarding",
-    "version": (1, 0, 0),
+    "version": (1, 1, 1),
     "blender": (3, 6, 0),
     "location": "View3D > Sidebar > FSAE",
     "description": "Procedural Formula SAE autonomous racing environments",

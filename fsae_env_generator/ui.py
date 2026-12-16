@@ -183,6 +183,34 @@ class FSAESettings(bpy.types.PropertyGroup):
     enable_paddock_equipment: bpy.props.BoolProperty(name="Paddock Equipment", default=True)
     last_status: bpy.props.StringProperty(name="Status", default="")
     last_saved_path: bpy.props.StringProperty(name="Saved File", default="")
+    run_fps: bpy.props.IntProperty(name="FPS", default=30, min=1, max=120)
+    run_speed: bpy.props.FloatProperty(
+        name="Run Speed",
+        default=12.0,
+        min=1.0,
+        soft_max=35.0,
+        unit="VELOCITY",
+        description="Constant speed along the ground-truth run, in m/s",
+    )
+    run_resolution: bpy.props.EnumProperty(
+        name="Resolution",
+        items=(
+            ("1280x720", "1280×720", "Fast preview"),
+            ("1920x1080", "1920×1080", "Full HD"),
+            ("3840x2160", "3840×2160", "4K (slow)"),
+        ),
+        default="1920x1080",
+    )
+    run_engine: bpy.props.EnumProperty(
+        name="Render Engine",
+        items=(
+            ("BLENDER_EEVEE_NEXT", "EEVEE", "Fast real-time engine"),
+            ("CYCLES", "Cycles", "Higher quality, slower"),
+        ),
+        default="BLENDER_EEVEE_NEXT",
+    )
+    run_samples: bpy.props.IntProperty(name="Samples", default=32, min=1, max=512)
+    run_show_marker: bpy.props.BoolProperty(name="Show Run Marker", default=False)
 
     def to_config(self) -> GeneratorConfig:
         return GeneratorConfig(
@@ -323,6 +351,170 @@ class FSAE_OT_clear(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class FSAE_OT_setup_track_run(bpy.types.Operator):
+    """Keyframe a chase camera along the full ground-truth run."""
+
+    bl_idname = "fsae.setup_track_run"
+    bl_label = "Setup Track Run Camera"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        from .track_run_render import load_payload, setup_track_run_animation
+
+        settings = context.scene.fsae_settings
+        try:
+            payload = load_payload()
+            last = setup_track_run_animation(
+                payload,
+                fps=int(settings.run_fps),
+                speed_m_s=float(settings.run_speed),
+                show_marker=bool(settings.run_show_marker),
+            )
+        except Exception as exc:
+            settings.last_status = f"Track run setup failed: {exc}"
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        settings.last_status = f"Track run camera keyed, frames 1–{last}. Use Render Animation or run_track_video.py."
+        self.report({"INFO"}, settings.last_status)
+        return {"FINISHED"}
+
+
+def _track_run_video_kwargs(settings: FSAESettings) -> dict:
+    width_text, height_text = settings.run_resolution.split("x")
+    return {
+        "fps": int(settings.run_fps),
+        "speed_m_s": float(settings.run_speed),
+        "engine": settings.run_engine,
+        "resolution_x": int(width_text),
+        "resolution_y": int(height_text),
+        "samples": int(settings.run_samples),
+        "show_marker": bool(settings.run_show_marker),
+    }
+
+
+def _saved_blend_path(context):
+    from pathlib import Path
+
+    settings = context.scene.fsae_settings
+    if not bpy.data.filepath:
+        seed = int(context.scene.get("fsae_seed", settings.seed))
+        return save_generated_blend(seed)
+    if bpy.data.is_dirty:
+        bpy.ops.wm.save_mainfile()
+    return Path(bpy.data.filepath)
+
+
+class FSAE_OT_render_track_run(bpy.types.Operator):
+    """Render an MPEG-4 video of the full track run (blocks the Blender window)."""
+
+    bl_idname = "fsae.render_track_run"
+    bl_label = "Render Track Run Video"
+    bl_options = {"REGISTER"}
+
+    frame_total: bpy.props.IntProperty(name="Frames", default=0)
+    run_length_m: bpy.props.FloatProperty(name="Run Length", default=0.0)
+
+    def invoke(self, context, event):
+        from .track_run import frame_count, run_length_m
+        from .track_run_render import load_payload
+
+        settings = context.scene.fsae_settings
+        try:
+            payload = load_payload()
+            self.frame_total = frame_count(payload, settings.run_fps, settings.run_speed)
+            self.run_length_m = run_length_m(payload)
+        except Exception as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        return context.window_manager.invoke_props_dialog(self, width=440)
+
+    def draw(self, context):
+        layout = self.layout
+        settings = context.scene.fsae_settings
+        duration_s = self.run_length_m / max(float(settings.run_speed), 0.1)
+        layout.label(text=f"Render about {self.frame_total} frames ({duration_s:.0f} s of video).")
+        layout.label(text="The Blender window will not respond until this finishes.")
+        layout.label(text="At 1080p that is often 30+ minutes for a full lap.")
+        layout.label(text="Cancel here and use Render in Background instead.")
+
+    def execute(self, context):
+        from .track_run_render import render_track_run_video
+
+        settings = context.scene.fsae_settings
+        try:
+            path = render_track_run_video(**_track_run_video_kwargs(settings))
+        except Exception as exc:
+            settings.last_status = f"Render failed: {exc}"
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        settings.last_saved_path = str(path)
+        settings.last_status = f"Rendered track run video:\n{path}"
+        self.report({"INFO"}, f"Saved {path.name}")
+        return {"FINISHED"}
+
+
+class FSAE_OT_render_track_run_background(bpy.types.Operator):
+    """Launch a separate Blender process so this window stays usable."""
+
+    bl_idname = "fsae.render_track_run_background"
+    bl_label = "Render in Background"
+    bl_options = {"REGISTER"}
+
+    def execute(self, context):
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        from .blender_backend import project_root
+        from .track_run_render import default_video_path, load_payload
+
+        settings = context.scene.fsae_settings
+        try:
+            blend_path = _saved_blend_path(context)
+            payload = load_payload()
+            output_path = default_video_path(payload)
+            script = project_root() / "run_track_video.py"
+            if not script.is_file():
+                raise FileNotFoundError(f"Could not find {script}")
+            width, height = settings.run_resolution.split("x")
+            cmd = [
+                bpy.app.binary_path,
+                "--background",
+                str(blend_path),
+                "--python",
+                str(script),
+                "--",
+                "--output",
+                str(output_path),
+                "--fps",
+                str(int(settings.run_fps)),
+                "--speed",
+                str(float(settings.run_speed)),
+                "--engine",
+                settings.run_engine,
+                "--resolution",
+                f"{width}x{height}",
+                "--samples",
+                str(int(settings.run_samples)),
+            ]
+            if settings.run_show_marker:
+                cmd.append("--marker")
+            flags = subprocess.CREATE_NEW_CONSOLE if sys.platform == "win32" else 0
+            subprocess.Popen(cmd, creationflags=flags)
+        except Exception as exc:
+            settings.last_status = f"Background render failed: {exc}"
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        settings.last_saved_path = str(output_path)
+        settings.last_status = (
+            "Background render started in a new console window.\n"
+            f"Output: {output_path}\n"
+            "You can keep using Blender here."
+        )
+        self.report({"INFO"}, "Background render started.")
+        return {"FINISHED"}
+
+
 class FSAE_OT_export_ground_truth(bpy.types.Operator):
     """Write the ground-truth JSON and CSV next to the saved tracks."""
 
@@ -406,6 +598,20 @@ class FSAE_PT_panel(bpy.types.Panel):
         row.operator("fsae.regenerate", text="Regenerate")
         row.operator("fsae.clear", text="Clear")
         layout.operator("fsae.export_ground_truth", text="Export Ground Truth")
+        box = layout.box()
+        box.label(text="Track run video")
+        box.prop(settings, "run_fps")
+        box.prop(settings, "run_speed")
+        box.prop(settings, "run_resolution")
+        box.prop(settings, "run_engine")
+        box.prop(settings, "run_samples")
+        box.prop(settings, "run_show_marker")
+        row = box.row(align=True)
+        row.operator("fsae.setup_track_run", text="Setup Camera")
+        row = box.row(align=True)
+        row.operator("fsae.render_track_run_background", text="Render in Background", icon="RENDER_ANIMATION")
+        row.operator("fsae.render_track_run", text="Render Here (slow)")
+        box.label(text="Full lap ≈ 1000+ frames. Prefer Background.")
         if settings.last_status:
             for line in settings.last_status.split("\n"):
                 layout.label(text=line)
@@ -418,6 +624,9 @@ _CLASSES = (
     FSAE_OT_generate,
     FSAE_OT_regenerate,
     FSAE_OT_clear,
+    FSAE_OT_setup_track_run,
+    FSAE_OT_render_track_run,
+    FSAE_OT_render_track_run_background,
     FSAE_OT_export_ground_truth,
     FSAE_PT_panel,
 )
